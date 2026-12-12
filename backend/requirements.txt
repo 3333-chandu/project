@@ -1,0 +1,17 @@
+# Runtime dependencies (what the server needs). Dev/test tools: requirements-dev.txt
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+pymupdf>=1.24
+pydantic-settings>=2.4
+
+# Database: SQLite works out of the box; psycopg is the PostgreSQL driver.
+sqlalchemy>=2.0
+alembic>=1.13
+psycopg[binary]>=3.2
+
+# Watch Mode (video). FFmpeg comes bundled with imageio-ffmpeg (a MoviePy dependency).
+moviepy>=2.1
+pillow>=10.1
+numpy>=1.26
+pyttsx3>=2.90  # OS voices: SAPI5 (Windows), NSSpeech (macOS), eSpeak NG (Linux)

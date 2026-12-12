@@ -1,0 +1,5 @@
+# Normalise line endings in the repository (Windows dev, Linux CI/containers)
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.pdf binary
+*.png binary

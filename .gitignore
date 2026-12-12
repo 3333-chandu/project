@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+backend/data/
+.env
+
+# Node
+node_modules/
+frontend/dist/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+
+# End-to-end test output
+frontend/e2e/.data/
+frontend/playwright-report/
+frontend/test-results/
+frontend/coverage/
+backend/.coverage
+backend/htmlcov/
+
+# Local tool settings
+.claude/
+.ruff_cache/
+backend/coverage.xml
