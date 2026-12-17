@@ -109,6 +109,8 @@ jobs:
       - name: Configure
         run: |
           cp .env.example .env
+          # The quick voice keeps CI short; the browser tests bring their own fake listening voice.
+          sed -i "s/^READLESS_TTS_ENGINE=.*/READLESS_TTS_ENGINE=system/" .env
           sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env
       - run: docker compose build
       - run: docker compose up -d --wait --wait-timeout 180

@@ -9,7 +9,8 @@
 //   start/end are character offsets into the block's displayed text, so a speech
 //   boundary event at charIndex i maps to block offset start + i (used for highlighting).
 
-import { reflow } from "../text.js";
+import { displayText } from "../text.js";
+import { speakableCode } from "./code.js";
 import { wordStartBefore } from "./words.js";
 
 export const MAX_SEGMENT_CHARS = 200;
@@ -68,12 +69,34 @@ export function chunkText(text, max = MAX_SEGMENT_CHARS) {
 
 const countWords = (s) => (s.trim() ? s.trim().split(/\s+/).length : 0);
 
+/** Code: one segment per line, said in words. Lines with nothing to say ("}") are left out. */
+function codeSegments(text) {
+  const lines = text.split("\n");
+  const count = lines.filter((l) => l.trim()).length;
+  const out = [];
+  let start = 0;
+  for (const line of lines) {
+    const spoken = speakableCode(line);
+    if (spoken) out.push({ start, end: start + line.length, text: line, spoken, lines: count });
+    start += line.length + 1;
+  }
+  return out;
+}
+
 /** Build the ordered playlist for a whole document. */
 export function buildPlaylist(pages, max = MAX_SEGMENT_CHARS) {
   const segments = [];
   for (const page of pages) {
     for (const block of page.blocks) {
-      const text = reflow(block.text);
+      const text = displayText(block);
+      if (block.role === "code") {
+        for (const s of codeSegments(text)) {
+          segments.push({
+            id: segments.length, page: page.number, block: block.index, role: "code", words: countWords(s.text), ...s,
+          });
+        }
+        continue;
+      }
       for (const { start, end } of chunkText(text, max)) {
         const slice = text.slice(start, end);
         if (!slice.trim()) continue;

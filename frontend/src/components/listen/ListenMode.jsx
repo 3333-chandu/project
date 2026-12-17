@@ -5,6 +5,7 @@ import { buildWordIndex, percentAt, useProgressSaver } from "../../lib/progress.
 import { STATUS } from "../../lib/speech/controller.js";
 import { isComfortablyVisible } from "../../lib/dom.js";
 import { buildPlaylist, locate } from "../../lib/speech/segments.js";
+import { HybridSynth } from "../../lib/speech/hybrid.js";
 import { useSpeech } from "../../lib/speech/useSpeech.js";
 import { pickVoice, sortVoices, useVoices } from "../../lib/speech/voices.js";
 import PageView from "../reader/PageView.jsx";
@@ -18,8 +19,8 @@ const isTypingTarget = (el) =>
   Boolean(el?.closest?.("input, select, textarea, button, [contenteditable='true']"));
 
 /**
- * Listen Mode: reads the document's original text aloud with the browser's built-in
- * text-to-speech. The sentence being read is highlighted, with the current word
+ * Listen Mode: reads the document's original text aloud with a natural voice from the
+ * server, or one of the browser's own. On reaching code it asks whether to read it. The sentence being read is highlighted, with the current word
  * highlighted in sync with the voice. Click any word to start reading from there.
  * Mount with key={document.id}.
  */
@@ -35,11 +36,21 @@ export default function ListenMode({ document, onProgress }) {
     return acc;
   }, [segments]);
 
-  const rawVoices = useVoices();
+  const [synth] = useState(() => new HybridSynth());
+  useEffect(() => {
+    synth.loadNaturalVoices();
+  }, [synth]);
+  const rawVoices = useVoices(synth);
+  const hasCode = useMemo(() => segments.some((s) => s.role === "code"), [segments]);
   const voices = useMemo(() => sortVoices(rawVoices, lang), [rawVoices, lang]);
   const voice = useMemo(() => pickVoice(voices, lang, prefs.voiceURI), [voices, lang, prefs.voiceURI]);
 
-  const { supported, state, controls } = useSpeech(segments, { rate: prefs.rate, voice });
+  const { supported, state, controls } = useSpeech(segments, {
+    synth,
+    rate: prefs.rate,
+    voice,
+    codePolicy: prefs.codeAloud,
+  });
   const current = segments[state.index] ?? null;
 
   const scrollRef = useRef(null);
@@ -76,7 +87,7 @@ export default function ListenMode({ document, onProgress }) {
 
   useEffect(() => {
     if (!restored || !current) return;
-    if (state.status !== STATUS.PLAYING && state.status !== STATUS.PAUSED && state.status !== STATUS.ENDED) return;
+    if (state.status === STATUS.IDLE) return;
     const blockLength = blockEnds.get(`${current.page}:${current.block}`) || 1;
     const offset = state.status === STATUS.ENDED ? current.end : current.start + state.charIndex;
     progress.save({
@@ -85,13 +96,14 @@ export default function ListenMode({ document, onProgress }) {
       char_offset: offset,
       percent: percentAt(wordIndex, current.page, current.block, offset / blockLength),
     });
-    if (state.status === STATUS.PAUSED || state.status === STATUS.ENDED) progress.flush();
+    if (state.status !== STATUS.PLAYING) progress.flush();
   }, [restored, state.charIndex, state.status, current, blockEnds, wordIndex, progress]);
 
   // Highlight range for the block being read, in the block's display-text offsets.
   const wordStart = state.word?.start;
   const wordEnd = state.word?.end;
-  const highlighting = state.status === STATUS.PLAYING || state.status === STATUS.PAUSED;
+  const asking = state.status === STATUS.ASKING;
+  const highlighting = state.status === STATUS.PLAYING || state.status === STATUS.PAUSED || asking;
   const speech = useMemo(() => {
     if (!highlighting || !current) return null;
     const range = { block: current.block, sentenceStart: current.start, sentenceEnd: current.end };
@@ -137,7 +149,7 @@ export default function ListenMode({ document, onProgress }) {
   const onBlockActivate = useCallback(
     (page, block, charOffset) => {
       const position = locate(segments, page, block, charOffset);
-      if (position) controls?.play(position.index, position.offset);
+      if (position) controls?.playFrom(position.index, position.offset);
     },
     [segments, controls],
   );
@@ -189,6 +201,12 @@ export default function ListenMode({ document, onProgress }) {
         onFollowChange={(followAlong) => updatePrefs({ followAlong })}
         highlightWords={prefs.highlightWords}
         onHighlightWordsChange={(highlightWords) => updatePrefs({ highlightWords })}
+        codeAloud={hasCode ? prefs.codeAloud : null}
+        onCodeAloudChange={(codeAloud) => updatePrefs({ codeAloud })}
+        onAnswerCode={(choice, always) => {
+          if (always) updatePrefs({ codeAloud: choice });
+          controls.answerCode(choice);
+        }}
       />
       {notice && (
         <ResumeNotice

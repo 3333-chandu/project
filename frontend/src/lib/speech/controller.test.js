@@ -268,3 +268,76 @@ describe("SpeechController.cue", () => {
     ctl.dispose();
   });
 });
+
+describe("SpeechController and code", () => {
+  const code = (id, block, text) => ({ id, page: 1, block, role: "code", text, spoken: `say ${text}`, lines: 2 });
+  const list = [
+    { id: 0, page: 1, block: 0, text: "Intro." },
+    code(1, 1, "a=1"),
+    code(2, 1, "b=2"),
+    { id: 3, page: 1, block: 2, text: "After." },
+    code(4, 3, "c=3"),
+  ];
+  let synth;
+  let ctl;
+  beforeEach(() => {
+    synth = new FakeSynth();
+    ctl = new SpeechController({ synth, Utterance: FakeUtterance });
+    ctl.load(list);
+    ctl.play();
+  });
+  afterEach(() => ctl.dispose());
+
+  it("stops at code and asks", () => {
+    synth.finish();
+    expect(ctl.state).toMatchObject({ status: STATUS.ASKING, index: 1 });
+    expect(synth.current.text).toBe("Code example, 2 lines. Shall I read it, or skip it?");
+    synth.finish(); // the question ending does not move on by itself
+    expect(ctl.state.status).toBe(STATUS.ASKING);
+  });
+
+  it("reads the whole block in words once told to", () => {
+    synth.finish();
+    ctl.answerCode("read");
+    expect(synth.current.text).toBe("say a=1");
+    synth.boundary(0, 3); // positions of spoken words don't match the code on screen
+    expect(ctl.state.word).toBeNull();
+    synth.finish();
+    expect(synth.current.text).toBe("say b=2");
+    synth.finish();
+    expect(synth.current.text).toBe("After.");
+    synth.finish();
+    expect(ctl.state).toMatchObject({ status: STATUS.ASKING, index: 4 }); // asks again for the next block
+  });
+
+  it("skips the whole block, and finishes if nothing follows", () => {
+    synth.finish();
+    ctl.answerCode("skip");
+    expect(synth.current.text).toBe("After.");
+    synth.finish();
+    ctl.next(); // "next" while being asked means skip
+    expect(ctl.state.status).toBe(STATUS.ENDED);
+  });
+
+  it("follows a standing choice without asking", () => {
+    ctl.setCodePolicy("skip");
+    synth.finish();
+    expect(synth.current.text).toBe("After.");
+    ctl.previous(); // steps over the skipped code instead of bouncing back
+    expect(synth.current.text).toBe("Intro.");
+    ctl.setCodePolicy("read");
+    synth.finish();
+    expect(synth.current.text).toBe("say a=1");
+  });
+
+  it("reads code that was clicked, without asking", () => {
+    ctl.playFrom(2);
+    expect(synth.current.text).toBe("say b=2");
+  });
+
+  it("asks at the start of the block when arriving from below", () => {
+    ctl.playFrom(3);
+    ctl.previous();
+    expect(ctl.state).toMatchObject({ status: STATUS.ASKING, index: 1 });
+  });
+});

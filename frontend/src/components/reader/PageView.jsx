@@ -34,9 +34,9 @@ function speechChildren(text, speech) {
 
 function Block({ block, preserveLineBreaks, matches, activeMatchId, speech, onActivate }) {
   const text = displayText(block, preserveLineBreaks);
-  const Tag = block.role === "heading" ? "h3" : "p";
+  const Tag = { heading: "h3", code: "pre", note: "aside" }[block.role] ?? "p";
   const classes = ["block"];
-  if (block.role === "heading") classes.push("block-heading");
+  if (block.role && block.role !== "paragraph") classes.push(`block-${block.role}`);
   if (speech) classes.push("speaking");
   if (onActivate) classes.push("activatable");
 

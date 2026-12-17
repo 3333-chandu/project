@@ -10,6 +10,8 @@ function score(voice, lang) {
   let s = 0;
   if (voice.lang?.toLowerCase() === lang.toLowerCase()) s += 4;
   else if (langPrefix(voice.lang) === langPrefix(lang)) s += 3;
+  // Our own natural voices speak English and work offline.
+  if (voice.natural && langPrefix(voice.lang) === langPrefix(lang)) s += 3;
   if (NATURAL.test(voice.name)) s += 2;
   if (voice.localService) s += 0.5; // works offline
   if (voice.default) s += 0.25;
@@ -32,7 +34,7 @@ export function isNaturalVoice(voice) {
 }
 
 /** Installed speech voices. Many browsers load them asynchronously. */
-export function useVoices(synth = globalThis.speechSynthesis) {
+export function useVoices(synth) {
   const [voices, setVoices] = useState(() => synth?.getVoices?.() ?? []);
 
   useEffect(() => {

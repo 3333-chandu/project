@@ -12,9 +12,9 @@ class TextBlock(BaseModel):
     index: int = Field(description="Position of the block within its page (reading order).")
     text: str = Field(description="Original text. Line breaks inside the block are kept as '\\n'.")
     bbox: tuple[float, float, float, float] = Field(description="x0, y0, x1, y1 in PDF points.")
-    role: Literal["heading", "paragraph"] = Field(
+    role: Literal["heading", "paragraph", "code", "note"] = Field(
         default="paragraph",
-        description="Presentation hint inferred from font size/weight. Never changes the text.",
+        description="What kind of block this looks like. A hint for display and narration only.",
     )
     font_size: float | None = Field(default=None, description="Dominant font size in points.")
 
@@ -44,6 +44,8 @@ class DocumentContent(BaseModel):
     pages: list[Page]
     outline: list[OutlineEntry] = []
     warnings: list[str] = []
+    # Which version of the extractor produced this; older content is refreshed on open.
+    extractor_version: int = 1
 
 
 class DocumentSummary(BaseModel):
@@ -76,6 +78,7 @@ class VideoRequest(BaseModel):
     voice: str | None = Field(default=None, max_length=500, description="Voice id from /api/tts/voices.")
     rate: float = Field(default=1.0, ge=0.5, le=2.0)
     include_figures: bool = True
+    read_code: bool = Field(default=False, description="Read code aloud; otherwise it is announced and shown.")
 
 
 VideoStatus = Literal["queued", "running", "completed", "failed"]
@@ -92,6 +95,7 @@ class VideoJob(BaseModel):
     voice: str | None = None
     rate: float = 1.0
     include_figures: bool = True
+    read_code: bool = False
     created_at: datetime
     updated_at: datetime
     error: str | None = None
@@ -132,6 +136,13 @@ class DocumentProgress(BaseModel):
     document_id: str
     last_mode: ProgressMode | None = None
     modes: dict[str, ModeProgress] = {}
+
+
+class SpeechRequest(BaseModel):
+    """One short passage for the natural voice to speak (Listen mode)."""
+
+    text: str = Field(min_length=1, max_length=1000)
+    voice: str = Field(max_length=100)
 
 
 class ErrorResponse(BaseModel):

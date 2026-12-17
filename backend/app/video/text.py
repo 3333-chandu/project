@@ -71,3 +71,25 @@ def split_sentences(text: str, limit: int = MAX_SENTENCE_CHARS) -> list[str]:
         tail = merged.pop()
         merged[-1][1] = tail[1]
     return [text[s:e] for s, e in merged]
+
+
+# How code symbols are said. Brackets and punctuation that are normally silent when reading
+# code aloud are left to the voice, which treats them as short pauses.
+_CODE_WORDS = [
+    (r"===", " triple equals "), (r"!==?", " not equals "), (r"==", " double equals "),
+    (r"<=", " less than or equal to "), (r">=", " greater than or equal to "), (r"=>|->", " arrow "),
+    (r":=", " colon equals "), (r"\+=", " plus equals "), (r"-=", " minus equals "), (r"\*=", " times equals "),
+    (r"/=", " divide equals "), (r"\+\+", " plus plus "), (r"&&", " and "), (r"\|\|", " or "),
+    (r"(?<=\w)\.(?=[A-Za-z_])", " dot "), (r"^\s*(?:#(?!include)|//)", "comment: "),
+    (r"=", " equals "), (r"<", " less than "), (r">", " greater than "), (r"\+", " plus "), (r"\*", " times "),
+    (r"(?<=\s)/(?=\s)", " divided by "), (r"(?<=\s)-(?=\s)", " minus "), (r"%", " percent "),
+    (r"_", " "), (r"[()\[\]{};:]+", ", "),
+]  # fmt: skip
+
+
+def speakable_code(line: str) -> str:
+    """One line of code in words, e.g. 'total += item' -> 'total plus equals item'."""
+    for pattern, words in _CODE_WORDS:
+        line = re.sub(pattern, words, line)
+    line = re.sub(r"\s+,", ",", re.sub(r"\s+", " ", line))
+    return re.sub(r"(?:,\s*)+", ", ", line).strip(" ,")

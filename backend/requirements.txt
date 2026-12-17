@@ -15,3 +15,5 @@ moviepy>=2.1
 pillow>=10.1
 numpy>=1.26
 pyttsx3>=2.90  # OS voices: SAPI5 (Windows), NSSpeech (macOS), eSpeak NG (Linux)
+# Natural offline voices. Version 2 silently skips words missing from its dictionary.
+sherpa-onnx>=1.13,<2

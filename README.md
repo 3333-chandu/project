@@ -97,6 +97,17 @@ The API is at http://127.0.0.1:8001; interactive docs are at http://127.0.0.1:80
 > Port 8001 is used because 8000 is often taken by other local tools. Any free port works,
 > as long as the frontend proxy (below) points to it.
 
+### Natural voices (recommended, once)
+
+```powershell
+cd backend
+.venv\Scripts\python -m app.voice.download
+```
+
+This downloads two free offline voices (about 215 MB), checks their checksums and saves them
+in `backend/models/`. No account or key is needed. Without them the app still works, using
+the browser's and the operating system's voices.
+
 ### 2. Frontend (in a second terminal)
 
 ```powershell
@@ -119,10 +130,10 @@ All test commands are shown for Windows PowerShell; CI runs the same ones on Lin
 
 | Suite | Command | What it covers |
 |-------|---------|----------------|
-| Backend unit + API | `cd backend; .venv\Scripts\python -m pytest --cov` | 84 tests, about 95% coverage (85% minimum enforced) |
+| Backend unit + API | `cd backend; .venv\Scripts\python -m pytest --cov` | 129 tests, about 94% coverage (85% minimum enforced) |
 | Backend on PostgreSQL | set `READLESS_TEST_DATABASE_URL=postgresql+psycopg://…` first | The same suite against a real PostgreSQL |
 | Backend lint | `.venv\Scripts\ruff check app tests migrations` | Ruff lint and format rules |
-| Frontend unit + component | `cd frontend; npm test` (`npm run coverage` for the report) | 122 tests, about 94% line coverage (85% minimum enforced) |
+| Frontend unit + component | `cd frontend; npm test` (`npm run coverage` for the report) | 147 tests, about 94% line coverage (85% minimum enforced) |
 | Frontend lint | `npm run lint` | ESLint, including React hooks rules |
 | End-to-end (browser) | `npm run test:e2e` | Upload → read → resume → listen → video → delete, using the production build, a real backend and the installed Edge |
 | End-to-end vs. Docker | `$env:E2E_BASE_URL="http://localhost:8080"; npm run test:e2e` | The same journeys against the deployed stack |
@@ -140,6 +151,30 @@ Then open http://localhost:8080. The stack is Nginx (static app, `/api` proxy an
 security headers), FastAPI with eSpeak NG narration and bundled FFmpeg, and
 PostgreSQL. `.github/workflows/ci.yml` runs lint, unit tests (SQLite and PostgreSQL),
 browser tests and a Docker build with a health check on every push.
+
+## Natural voices
+
+| Used for | Voice | Why |
+|---|---|---|
+| Listen mode | Piper (4 voices) | About 10 times faster than real time on a laptop, so it can speak live |
+| Videos | Kokoro (6 voices) | Sounds the most natural, but takes about 2 to 3 times the length of the speech to make |
+
+Both run on your own computer and speak English. Text is never sent to another service.
+Browser voices remain in the list, for example for other languages. For quicker videos,
+choose one of the narrators marked "quick to make".
+
+## Code and notes
+
+- **Code** is recognised by its fixed-width font, or by lines that look like code. It is shown
+  with its line breaks and indentation.
+- **Notes** are blocks starting with a label such as "Note:", "Tip:", "Warning:" or
+  "Important:". They are shown as highlighted boxes.
+- **Listen mode asks at each code block** whether to read it or skip it. The answer can be
+  remembered, and changed later with the *Code* menu. Clicking code reads it directly.
+- **Videos ask before they are made.** Code that isn't read is announced ("Code example, 6
+  lines") and shown on screen.
+- Code is said in words: `total += item` is read as "total plus equals item".
+- Documents uploaded earlier are updated automatically the next time they are opened.
 
 ## Read Mode features
 
@@ -267,7 +302,8 @@ Set these as environment variables or in `backend/.env`:
 | `READLESS_DATABASE_URL` | SQLite in data dir | Any SQLAlchemy URL (e.g. PostgreSQL) |
 | `READLESS_LOG_LEVEL` | `INFO` | Logging level |
 | `READLESS_ENABLE_DOCS` | `true` | Interactive API docs at `/api/docs` (off in the Docker setup) |
-| `READLESS_TTS_ENGINE` | `system` | `system` (OS voices via pyttsx3) or `silent` (no speech; tests/CI) |
+| `READLESS_TTS_ENGINE` | `auto` | `auto` (natural voices if installed), `natural`, `system` (OS voices) or `silent` (tests) |
+| `READLESS_MODELS_DIR` | `backend/models` | Where the natural voices are stored |
 | `READLESS_MAX_VIDEO_PAGES` | `50` | Longest page range for one video |
 | `READLESS_VIDEO_FONT` / `READLESS_VIDEO_FONT_BOLD` | auto | TrueType fonts for slides (Segoe UI/Arial/DejaVu are found automatically) |
 
@@ -409,6 +445,16 @@ origin (for example, in production).
     and keeps the API on the same origin. Liveness and readiness checks are separate,
     and the readiness check names whichever dependency is failing.
 
+25. **Two natural voice models, chosen by measurement.** Kokoro needed about 2.3 seconds per
+    second of speech on the development laptop: fine for videos, too slow to listen live.
+    Piper ran at about 12 times real time, so it handles listening.
+26. **`sherpa-onnx` is held below version 2.** Version 2 silently skips words missing from
+    its dictionary ("PDF" was dropped), which would break the promise to read the text exactly.
+    A test checks that unusual words are spoken.
+27. **One speech engine interface for both kinds of voice.** `HybridSynth` looks like the
+    browser's `speechSynthesis`, so the player works the same with server clips. The next
+    clip is fetched ahead, which keeps gaps at about a quarter of a second.
+
 ## Roadmap
 
 1. ✅ PDF upload and text extraction
@@ -431,8 +477,10 @@ origin (for example, in production).
   Linux without speech-dispatcher). In that case the engine's default voice is used.
 - With voices that don't report word timings, word highlighting is estimated and can
   run slightly ahead or behind within a sentence. It corrects itself at each new part.
-- Video narration uses the server's system voices. They sound more robotic than the
-  "natural" voices some browsers offer in Listen Mode.
+- The natural voices speak English only. Their word highlighting is estimated from the length
+  of each clip, so it can be slightly early or late within a sentence.
+- Code and note detection uses rules, so an unusual layout can be missed. Comments added
+  to a PDF as annotations are not read.
 - Only one video is generated at a time; further requests wait in a queue.
 - Reading progress is shared by everyone using the same server, because there are no
   user accounts yet. The schema is ready for per-user progress.

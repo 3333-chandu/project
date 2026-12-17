@@ -58,7 +58,12 @@ def create_video(doc_id: str, body: VideoRequest, store: StoreDep, jobs: JobsDep
     return jobs.create(
         doc_id,
         VideoOptions(
-            start_page=start, end_page=end, voice=body.voice, rate=body.rate, include_figures=body.include_figures
+            start_page=start,
+            end_page=end,
+            voice=body.voice,
+            rate=body.rate,
+            include_figures=body.include_figures,
+            read_code=body.read_code,
         ),
     )
 

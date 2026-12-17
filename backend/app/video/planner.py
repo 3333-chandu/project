@@ -6,6 +6,8 @@ Rules
   a new slide with the same title ("continued").
 - Every character of every selected block appears exactly once, in order, as narration
   units ("sentences"). Nothing is summarised or reworded.
+- Code gets its own slides with its layout kept. It is read aloud line by line only if
+  asked for; otherwise the narrator says "Code example, N lines" while it is shown.
 - Figures extracted from a page are attached to the first slide showing that page;
   extra figures get their own short, silent figure slide.
 """
@@ -14,25 +16,31 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.schemas import DocumentContent
-from app.video.text import reflow, split_sentences
+from app.video.text import reflow, speakable_code, split_sentences
 
 BODY_CHAR_BUDGET = 600
 MAX_TITLE_CHARS = 120
+CODE_LINES_PER_SLIDE = 16
 
 
 @dataclass
 class Sentence:
     id: int
     text: str  # exact slice of the original (display) text, may end with whitespace
+    say: str | None = None  # what the voice says, when that differs (code)
 
     @property
     def spoken(self) -> str:
-        return self.text.strip()
+        return self.say or self.text.strip()
+
+    @property
+    def caption(self) -> str:
+        return self.text.strip() or f"[{self.say}]"
 
 
 @dataclass
 class Paragraph:
-    role: str  # "paragraph" | "subheading"
+    role: str  # "paragraph" | "subheading" | "note"
     sentences: list[Sentence]
 
     @property
@@ -48,13 +56,15 @@ class Figure:
 
 @dataclass
 class Slide:
-    kind: str  # "title" | "content" | "figure"
+    kind: str  # "title" | "content" | "code" | "figure"
     title: str | None = None
     title_sentence: Sentence | None = None  # narrated heading
     continued: bool = False
     paragraphs: list[Paragraph] = field(default_factory=list)
     pages: list[int] = field(default_factory=list)
     figure: Figure | None = None
+    code: list[Sentence] = field(default_factory=list)  # one per line; blank lines have id -1
+    code_intro: Sentence | None = None  # said instead of reading the code
 
     @property
     def body_chars(self) -> int:
@@ -66,6 +76,10 @@ class Slide:
         out = [self.title_sentence] if self.title_sentence else []
         for p in self.paragraphs:
             out.extend(p.sentences)
+        if self.code_intro:
+            out.append(self.code_intro)
+        elif self.kind == "code":
+            out.extend(line for line in self.code if line.id >= 0)
         return out
 
     def add_page(self, page: int) -> None:
@@ -92,6 +106,7 @@ def plan_slides(
     end_page: int | None = None,
     figures: dict[int, list[Path]] | None = None,
     budget: int = BODY_CHAR_BUDGET,
+    read_code: bool = False,
 ) -> SlidePlan:
     end_page = end_page or content.page_count
     figures = figures or {}
@@ -116,13 +131,34 @@ def plan_slides(
         slides.append(current)
         return current
 
+    def add_code(text: str, page: int) -> None:
+        nonlocal counter, current
+        lines = text.split("\n")
+        total = sum(1 for line in lines if line.strip())
+        for start in range(0, len(lines), CODE_LINES_PER_SLIDE):
+            slide = Slide(kind="code", title=last_title, continued=bool(last_title), pages=[page])
+            for line in lines[start : start + CODE_LINES_PER_SLIDE]:
+                say = speakable_code(line) if read_code else ""
+                slide.code.append(Sentence(id=counter if say else -1, text=line, say=say or None))
+                counter += bool(say)
+            if not read_code:
+                count = "1 line" if total == 1 else f"{total} lines"
+                say = f"Code example, {count}." if start == 0 else "The code continues."
+                slide.code_intro = Sentence(id=counter, text="", say=say)
+                counter += 1
+            slides.append(slide)
+        current = None  # following text starts a fresh slide
+
     for page in content.pages:
         if not (start_page <= page.number <= end_page):
             continue
         for block in page.blocks:
-            text = reflow(block.text)
-            if not text.strip():
+            if not block.text.strip():
                 continue
+            if block.role == "code":
+                add_code(block.text, page.number)
+                continue
+            text = reflow(block.text)
             is_heading = block.role == "heading" and len(text.strip()) <= MAX_TITLE_CHARS
 
             if is_heading:
@@ -141,19 +177,20 @@ def plan_slides(
 
             sentences = make_sentences(text)
             if current is None:
-                new_slide(last_title, continued=False)
+                new_slide(last_title, continued=any(s.title == last_title for s in slides[1:]) and bool(last_title))
             # Start a new slide if this paragraph would overflow a slide that has body text.
             if current.paragraphs and current.body_chars + len(text) > budget:
                 new_slide(last_title, continued=True)
 
-            para = Paragraph("paragraph", [])
+            role = "note" if block.role == "note" else "paragraph"
+            para = Paragraph(role, [])
             current.paragraphs.append(para)
             current.add_page(page.number)
             for s in sentences:
                 if para.sentences and current.body_chars + len(s.text) > budget:
                     # Paragraph longer than a slide: continue it on the next slide.
                     new_slide(last_title, continued=True)
-                    para = Paragraph("paragraph", [])
+                    para = Paragraph(role, [])
                     current.paragraphs.append(para)
                     current.add_page(page.number)
                 para.sentences.append(s)

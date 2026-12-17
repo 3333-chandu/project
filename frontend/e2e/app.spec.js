@@ -119,3 +119,27 @@ test("delete a document", async ({ page }) => {
   await page.getByRole("button", { name: "Delete sample.pdf" }).click();
   await expect(page.getByText("No documents yet.")).toBeVisible();
 });
+
+test("recognises code and notes, and asks before reading code", async ({ page }) => {
+  await page.goto("/");
+  await page.locator('input[type="file"]').setInputFiles(SAMPLE.replace("sample.pdf", "code.pdf"));
+  await expect(page.locator("pre.block-code")).toContainText("    if price > 3:\n        total += price");
+  await expect(page.locator("aside.block-note")).toContainText("Note: indentation matters");
+
+  await page.getByRole("tab", { name: "Listen" }).click();
+  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Read it" }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.speechSynthesis.spoken))
+    .toContain("total plus equals price");
+  await expect(page.getByText("Finished")).toBeVisible();
+
+  await page.getByRole("tab", { name: "Watch" }).click();
+  await expect(page.getByRole("button", { name: "Generate video" })).toBeDisabled();
+  await page.getByLabel("Just show it on screen").check();
+  await expect(page.getByRole("button", { name: "Generate video" })).toBeEnabled();
+
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Delete code.pdf" }).click();
+  await expect(page.getByText("No documents yet.")).toBeVisible();
+});

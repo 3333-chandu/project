@@ -11,8 +11,9 @@ from pathlib import Path
 
 import numpy as np
 
-SAMPLE_RATE = 22050
+SAMPLE_RATE = 24000  # the natural video voice's own rate
 SILENCE_THRESHOLD = 0.015  # fraction of full scale
+TARGET_PEAK = 0.8
 KEEP_PAD_S = 0.05  # keep a little room around speech after trimming
 
 
@@ -83,6 +84,9 @@ class Timeline:
 
     def write(self, path: Path) -> None:
         data = np.concatenate(self._chunks) if self._chunks else np.zeros(1, dtype=np.float32)
+        peak = float(np.abs(data).max())
+        if peak > SILENCE_THRESHOLD:
+            data = data * (TARGET_PEAK / peak)  # same loudness whichever voice was used
         pcm = (np.clip(data, -1, 1) * 32767).astype("<i2")
         with wave.open(str(path), "wb") as w:
             w.setnchannels(1)

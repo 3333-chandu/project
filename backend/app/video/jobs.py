@@ -149,6 +149,7 @@ class VideoJobManager:
                 voice=options.voice,
                 rate=options.rate,
                 include_figures=options.include_figures,
+                read_code=options.read_code,
                 created_at=now,
                 updated_at=now,
             )

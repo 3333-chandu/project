@@ -31,6 +31,9 @@ TITLE_SECONDS = 3.0
 FIGURE_SECONDS = 4.0
 SENTENCE_GAP_S = 0.25
 SLIDE_END_PAUSE_S = 0.6
+# Time to look at code that is shown but not read aloud.
+CODE_SECONDS_PER_LINE = 0.8
+CODE_SECONDS_RANGE = (4.0, 12.0)
 
 
 class PipelineError(Exception):
@@ -48,6 +51,7 @@ class VideoOptions:
     voice: str | None = None
     rate: float = 1.0
     include_figures: bool = True
+    read_code: bool = False
 
 
 @dataclass
@@ -83,8 +87,11 @@ def _build_timeline(plan: SlidePlan, wavs: dict[int, Path]) -> tuple[Timeline, l
             continue
         for j, s in enumerate(sentences):
             cue = timeline.add_speech(trim_silence(read_wav(wavs[s.id])), s.id)
-            captions.append(Caption(cue.start, cue.end, s.spoken))
+            captions.append(Caption(cue.start, cue.end, s.caption))
             gap = SENTENCE_GAP_S + (SLIDE_END_PAUSE_S if j == len(sentences) - 1 else 0)
+            if s is slide.code_intro:
+                low, high = CODE_SECONDS_RANGE
+                gap = min(high, max(low, CODE_SECONDS_PER_LINE * len(slide.code)))
             timeline.add_silence(gap)
             frames.append(_Frame(i, s.id, cue.start, timeline.duration))
     return timeline, frames, captions
@@ -171,7 +178,14 @@ def generate_video(
 
     # 2. Slides.
     step("Planning slides", 0.05)
-    plan = plan_slides(content, doc_title=doc.title or doc.filename, start_page=start, end_page=end, figures=figures)
+    plan = plan_slides(
+        content,
+        doc_title=doc.title or doc.filename,
+        start_page=start,
+        end_page=end,
+        figures=figures,
+        read_code=options.read_code,
+    )
     sentences = plan.sentences
     if not sentences:
         raise PipelineError("The selected pages have no text to narrate.")

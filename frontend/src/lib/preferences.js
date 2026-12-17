@@ -14,6 +14,7 @@ export const DEFAULT_PREFS = Object.freeze({
   voiceURI: null, // null = pick the best voice for the document automatically
   followAlong: true, // keep the paragraph being read in view
   highlightWords: true, // highlight each word as it is spoken
+  codeAloud: "ask", // on reaching code: ask | read | skip
 });
 
 // "Reset to defaults" in the reading settings only resets how text looks.
@@ -28,6 +29,7 @@ export const LIMITS = Object.freeze({
 const CHOICES = {
   fontFamily: ["serif", "sans"],
   theme: ["light", "sepia", "dark"],
+  codeAloud: ["ask", "read", "skip"],
 };
 
 const clamp = (v, { min, max }) => Math.min(max, Math.max(min, v));

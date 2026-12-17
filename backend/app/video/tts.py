@@ -1,9 +1,10 @@
 """Text-to-speech engines for video narration.
 
 Browser SpeechSynthesis (used by Listen Mode) cannot be recorded to a file, so videos
-are narrated on the server. Engines implement one small interface so another free
-engine (e.g. Piper) can be added later without touching the pipeline.
+are narrated on the server. Engines implement one small interface, so voices can be added
+without touching the pipeline.
 
+- NaturalEngine: the downloaded natural voices, plus the system voices as alternatives.
 - Pyttsx3Engine: the operating system's built-in voices. Free and offline.
 - SilentEngine: silence of a realistic length. Used by tests and for previews on
   machines without any speech engine.
@@ -19,7 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from app.config import BACKEND_ROOT
+from app.config import BACKEND_ROOT, Settings
+from app.voice.engine import PREFIX, NaturalVoices, VoiceError, wav_bytes
 
 BASE_WPM = 175  # words per minute at rate 1.0
 BATCH_SIZE = 40  # utterances per worker process (bounded runtime, regular progress)
@@ -133,7 +135,48 @@ class SilentEngine:
         return paths
 
 
-def get_engine(name: str) -> TTSEngine:
-    if name == "silent":
+class NaturalEngine:
+    """Natural voices first (the default is the most natural one), then the system voices."""
+
+    name = "natural"
+
+    def __init__(self, natural: NaturalVoices, system: TTSEngine | None = None):
+        self.natural = natural
+        self.system = system or Pyttsx3Engine()
+
+    def _natural_voices(self):
+        return self.natural.voices("video") + self.natural.voices("listen")
+
+    def list_voices(self) -> list[Voice]:
+        labels = {"video": "most natural, slower to make", "listen": "natural, quick to make"}
+        own = [Voice(v.id, f"{v.name} ({labels[v.model]})", [v.language]) for v in self._natural_voices()]
+        return own + self.system.list_voices()
+
+    def synthesize(self, texts, out_dir, *, voice, rate, progress=None):
+        if voice and not voice.startswith(f"{PREFIX}:"):
+            return self.system.synthesize(texts, out_dir, voice=voice, rate=rate, progress=progress)
+        chosen = self.natural.find(voice) if voice else next(iter(self._natural_voices()), None)
+        if chosen is None:
+            raise TTSError("The natural voice is not installed. Choose another narrator.")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        paths = []
+        for i, text in enumerate(texts):
+            try:
+                samples, sample_rate = self.natural.speak(text, chosen, rate)
+            except VoiceError as exc:
+                raise TTSError(str(exc)) from exc
+            path = out_dir / f"n{i:05d}.wav"
+            path.write_bytes(wav_bytes(samples, sample_rate))
+            paths.append(path)
+            if progress:
+                progress(len(paths))  # also lets a cancelled video stop between sentences
+        return paths
+
+
+def get_engine(settings: Settings, natural: NaturalVoices) -> TTSEngine:
+    if settings.tts_engine == "silent":
         return SilentEngine()
+    installed = bool(natural.voices("video") or natural.voices("listen"))
+    if settings.tts_engine == "natural" or (settings.tts_engine == "auto" and installed):
+        return NaturalEngine(natural)
     return Pyttsx3Engine()

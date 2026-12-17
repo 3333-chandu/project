@@ -6,5 +6,6 @@ __pycache__
 .coverage
 htmlcov
 data
+models
 tests
 .env

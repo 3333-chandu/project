@@ -21,12 +21,14 @@
 //   corrected at the start of the next segment.
 // - Voices that are known to fire boundaries never start the estimator.
 
+import { codeQuestion } from "./code.js";
 import { wordAt, wordRanges } from "./words.js";
 
 export const STATUS = Object.freeze({
   IDLE: "idle",
   PLAYING: "playing",
   PAUSED: "paused",
+  ASKING: "asking", // reached code: waiting to hear whether to read or skip it
   ENDED: "ended",
 });
 
@@ -38,6 +40,10 @@ const ESTIMATE_TICK_MS = 100;
 const DEFAULT_CHARS_PER_SECOND = 15; // at rate 1
 const CPS_LIMITS = [5, 40];
 const MIN_CALIBRATION_MS = 800;
+
+/** What to do on reaching code: "ask" the listener, "read" it or "skip" it. */
+export const CODE_CHOICES = ["ask", "read", "skip"];
+const blockKey = (segment) => `${segment.page}:${segment.block}`;
 
 const voiceKey = (voice) => voice?.voiceURI ?? "__default__";
 
@@ -73,6 +79,8 @@ export class SpeechController {
     this.generation = 0;
     this.current = null;
     this.timer = null;
+    this.codePolicy = "ask";
+    this.codeAnswers = new Map(); // block -> "read" | "skip", for this document
     this.charsPerSecond = DEFAULT_CHARS_PER_SECOND;
     this.voicesWithBoundaries = new Set();
     this.state = { ...INITIAL_STATE };
@@ -98,6 +106,7 @@ export class SpeechController {
   load(segments) {
     this._halt();
     this.segments = segments;
+    this.codeAnswers.clear();
     this._set({ ...INITIAL_STATE });
   }
 
@@ -108,10 +117,15 @@ export class SpeechController {
     if (this.state.status === STATUS.ENDED && index === this.state.index && offset === 0 && index === this.segments.length - 1) {
       index = 0; // pressing play after the end starts over
     }
+    const segment = this.segments[index];
+    const choice = this._codeChoice(segment);
+    if (choice === "skip") return this._skipBlock(index);
+    if (choice === "ask") return this._askAboutCode(index);
+
     this._halt();
     const gen = this.generation;
-    const segment = this.segments[index];
-    const text = segment.text.slice(offset);
+    // Code is said in words ("plus equals"), so its spoken form differs from the text shown.
+    const text = segment.spoken ?? segment.text.slice(offset);
 
     this._set({ status: STATUS.PLAYING, index, charIndex: offset, word: null, wordSource: null, error: null });
     if (!text.trim()) {
@@ -122,19 +136,16 @@ export class SpeechController {
     const key = voiceKey(this.voice);
     const timing = { startedAt: this.now(), sawBoundary: false };
 
-    const u = new this.Utterance(text);
-    u.rate = this.rate;
-    if (this.voice) {
-      u.voice = this.voice;
-      u.lang = this.voice.lang;
-    }
+    const u = this._utterance(text);
+    u.passage = segment.spoken ?? segment.text;
+    u.offset = segment.spoken ? 0 : offset;
     u.onstart = () => {
       if (gen !== this.generation) return;
       timing.startedAt = this.now();
       this._scheduleEstimate(gen, text, offset, timing, key);
     };
     u.onboundary = (e) => {
-      if (gen !== this.generation || (e.name && e.name !== "word")) return;
+      if (gen !== this.generation || segment.spoken || (e.name && e.name !== "word")) return;
       timing.sawBoundary = true;
       this.voicesWithBoundaries.add(key);
       this._clearTimer();
@@ -143,7 +154,7 @@ export class SpeechController {
       this._set({
         charIndex: offset + w.start,
         word: { start: offset + w.start, end: offset + w.end },
-        wordSource: "voice",
+        wordSource: e.estimated ? "estimate" : "voice",
       });
     };
     u.onend = () => {
@@ -161,11 +172,69 @@ export class SpeechController {
     this.synth.speak(u);
     // Not every browser fires `start`; schedule from speak() and let onstart reschedule.
     this._scheduleEstimate(gen, text, offset, timing, key);
+    const next = this.segments[index + 1];
+    const ahead = next && { read: next.spoken ?? next.text, ask: codeQuestion(next.lines) }[this._codeChoice(next)];
+    if (ahead) this.synth.prefetch?.(ahead, this.voice);
+  }
+
+  _utterance(text) {
+    const u = new this.Utterance(text);
+    u.rate = this.rate;
+    if (this.voice) {
+      u.voice = this.voice;
+      u.lang = this.voice.lang;
+    }
+    return u;
+  }
+
+  // ---- Code blocks
+
+  _codeChoice(segment) {
+    if (segment.role !== "code") return "read";
+    return this.codeAnswers.get(blockKey(segment)) ?? this.codePolicy;
+  }
+
+  _askAboutCode(index) {
+    const key = blockKey(this.segments[index]);
+    while (index > 0 && this.segments[index - 1].role === "code" && blockKey(this.segments[index - 1]) === key) index -= 1;
+    this._halt();
+    this._set({ status: STATUS.ASKING, index, charIndex: 0, word: null, wordSource: null, error: null });
+    this.current = this._utterance(codeQuestion(this.segments[index].lines));
+    this.synth.speak(this.current);
+  }
+
+  _skipBlock(index) {
+    const key = blockKey(this.segments[index]);
+    let next = index;
+    while (next < this.segments.length && blockKey(this.segments[next]) === key) next += 1;
+    if (next < this.segments.length) return this.play(next);
+    this._halt();
+    this._set({ status: STATUS.ENDED, index: this.segments.length - 1, charIndex: 0, word: null, wordSource: null });
+  }
+
+  /** The listener's answer ("read" or "skip") for the code block playback stopped at. */
+  answerCode(choice) {
+    if (this.state.status !== STATUS.ASKING) return;
+    const { index } = this.state;
+    this.codeAnswers.set(blockKey(this.segments[index]), choice);
+    this.play(index);
+  }
+
+  setCodePolicy(policy) {
+    if (CODE_CHOICES.includes(policy)) this.codePolicy = policy;
+  }
+
+  /** Play from a place the listener clicked. Clicking code is a clear request to hear it. */
+  playFrom(index, offset = 0) {
+    const segment = this.segments[index];
+    if (segment?.role === "code") this.codeAnswers.set(blockKey(segment), "read");
+    this.play(index, offset);
   }
 
   /** Start estimating word positions unless the voice reports real boundaries. */
   _scheduleEstimate(gen, text, offset, timing, key) {
-    if (!this.estimateEnabled || this.voicesWithBoundaries.has(key)) return;
+    if (!this.estimateEnabled || this.voice?.natural || this.voicesWithBoundaries.has(key)) return;
+    if (this.segments[this.state.index]?.spoken) return; // spoken words don't match the code shown
     this._clearTimer();
     const words = wordRanges(text);
     if (!words.length) return;
@@ -222,7 +291,8 @@ export class SpeechController {
   }
 
   toggle() {
-    if (this.state.status === STATUS.PLAYING) this.pause();
+    if (this.state.status === STATUS.ASKING) this.answerCode("read");
+    else if (this.state.status === STATUS.PLAYING) this.pause();
     else this.resume();
   }
 
@@ -235,7 +305,7 @@ export class SpeechController {
   seek(index) {
     if (!this.segments.length) return;
     const target = Math.min(this.segments.length - 1, Math.max(0, index));
-    if (this.state.status === STATUS.PLAYING) {
+    if (this.state.status === STATUS.PLAYING || this.state.status === STATUS.ASKING) {
       this.play(target);
     } else {
       this._set({
@@ -268,11 +338,15 @@ export class SpeechController {
   }
 
   next() {
-    this.seek(this.state.index + 1);
+    if (this.state.status === STATUS.ASKING) this.answerCode("skip");
+    else this.seek(this.state.index + 1);
   }
 
   previous() {
-    this.seek(this.state.index - 1);
+    let index = this.state.index - 1;
+    // Step back over code that is being skipped, or we would bounce forward again.
+    while (index > 0 && this._codeChoice(this.segments[index]) === "skip") index -= 1;
+    this.seek(index);
   }
 
   _restartAtCurrentWord() {
@@ -303,6 +377,8 @@ function describeError(code) {
   switch (code) {
     case "not-allowed":
       return "The browser blocked speech. Press play again to start.";
+    case "natural-voice":
+      return "The natural voice isn't responding. Press play to try again, or choose another voice.";
     case "network":
       return "The selected voice needs an internet connection. Try a different voice.";
     case "voice-unavailable":

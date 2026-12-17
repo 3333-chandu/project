@@ -77,7 +77,7 @@ describe("WatchMode", () => {
 
     await screen.findByText(/Generating video · Pages 1–3/);
     const post = server.requests.find((r) => r.method === "POST");
-    expect(post.body).toEqual({ start_page: 1, end_page: 3, voice: "v1", rate: 1.25, include_figures: true });
+    expect(post.body).toEqual({ start_page: 1, end_page: 3, voice: "v1", rate: 1.25, include_figures: true, read_code: false });
 
     // The server reports progress...
     server.jobs[0] = { ...server.jobs[0], status: "running", stage: "Encoding video", progress: 0.7 };

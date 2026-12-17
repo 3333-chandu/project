@@ -13,11 +13,15 @@ EXTRACTORS; the rest of the app works with the format-neutral DocumentContent mo
 
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pymupdf
 
 from app.schemas import DocumentContent, OutlineEntry, Page, TextBlock
+from app.services.blocks import MONO_SHARE, code_layout, is_mono, is_note, looks_like_code
+
+# Increase when extraction improves, so stored documents are refreshed on next open.
+EXTRACTOR_VERSION = 2
 
 
 class ExtractionError(Exception):
@@ -40,6 +44,8 @@ class _RawBlock:
     font_size: float
     all_bold: bool
     line_count: int
+    is_code: bool = False
+    lines: list[dict] = field(default_factory=list)
 
 
 def _clean_block_text(raw: str) -> str:
@@ -62,6 +68,7 @@ def _read_block(block: dict, size_chars: Counter) -> _RawBlock | None:
     lines: list[str] = []
     block_sizes: Counter = Counter()
     all_bold = True
+    mono_chars = 0
     for line in block.get("lines", []):
         spans = line.get("spans", [])
         lines.append("".join(s.get("text", "") for s in spans))
@@ -71,12 +78,17 @@ def _read_block(block: dict, size_chars: Counter) -> _RawBlock | None:
                 continue
             size = round(float(s.get("size", 0)), 1)
             block_sizes[size] += n
+            if is_mono(s):
+                mono_chars += n
             if not (s.get("flags", 0) & _BOLD_FLAG):
                 all_bold = False
 
     text = _clean_block_text("\n".join(lines))
     if not text.strip() or not block_sizes:
         return None
+    is_code = mono_chars >= MONO_SHARE * sum(block_sizes.values()) or looks_like_code(text)
+    if is_code:
+        text = code_layout(block["lines"]) or text
     size_chars.update(block_sizes)
     return _RawBlock(
         text=text,
@@ -84,10 +96,46 @@ def _read_block(block: dict, size_chars: Counter) -> _RawBlock | None:
         font_size=block_sizes.most_common(1)[0][0],
         all_bold=all_bold,
         line_count=text.count("\n") + 1,
+        is_code=is_code,
+        lines=block["lines"] if is_code else [],
     )
 
 
+def _merge_code(blocks: list[_RawBlock]) -> list[_RawBlock]:
+    """Blank lines split one listing into several PDF blocks; join them again."""
+    out: list[_RawBlock] = []
+    for b in blocks:
+        prev = out[-1] if out else None
+        if prev and prev.is_code and b.is_code:
+            gap = b.bbox[1] - prev.bbox[3]
+            overlaps = b.bbox[0] < prev.bbox[2] and prev.bbox[0] < b.bbox[2]
+            if -b.font_size <= gap <= 2.5 * b.font_size and overlaps:
+                lines = prev.lines + b.lines
+                text = code_layout(lines)
+                out[-1] = _RawBlock(
+                    text=text,
+                    bbox=(
+                        min(prev.bbox[0], b.bbox[0]),
+                        min(prev.bbox[1], b.bbox[1]),
+                        max(prev.bbox[2], b.bbox[2]),
+                        max(prev.bbox[3], b.bbox[3]),
+                    ),
+                    font_size=prev.font_size,
+                    all_bold=prev.all_bold and b.all_bold,
+                    line_count=text.count("\n") + 1,
+                    is_code=True,
+                    lines=lines,
+                )
+                continue
+        out.append(b)
+    return out
+
+
 def _role(block: _RawBlock, body_size: float) -> str:
+    if block.is_code:
+        return "code"
+    if is_note(block.text):
+        return "note"
     words = len(block.text.split())
     if body_size and block.font_size >= body_size * _HEADING_SIZE_RATIO and words <= _HEADING_MAX_WORDS:
         return "heading"
@@ -135,7 +183,7 @@ def extract_pdf(data: bytes, max_pages: int | None = None) -> DocumentContent:
                 for b in page_dict.get("blocks", [])
                 if b.get("type") == _TEXT_BLOCK and (rb := _read_block(b, size_chars))
             ]
-            raw_pages.append((page, blocks))
+            raw_pages.append((page, _merge_code(blocks)))
 
         # The most common size is the body text size.
         body_size = size_chars.most_common(1)[0][0] if size_chars else 0.0
@@ -178,6 +226,7 @@ def extract_pdf(data: bytes, max_pages: int | None = None) -> DocumentContent:
             pages=pages,
             outline=_outline(doc),
             warnings=warnings,
+            extractor_version=EXTRACTOR_VERSION,
         )
 
 

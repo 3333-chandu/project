@@ -19,7 +19,8 @@ export function reflow(text) {
 }
 
 export function displayText(block, preserveLineBreaks) {
-  return preserveLineBreaks ? block.text : reflow(block.text);
+  // Line breaks and indentation are part of code, so it is never reflowed.
+  return preserveLineBreaks || block.role === "code" ? block.text : reflow(block.text);
 }
 
 export const MIN_QUERY_LENGTH = 2;

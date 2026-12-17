@@ -18,9 +18,12 @@ class Settings(BaseSettings):
     max_pages: int = 1000
     # Comma-separated list of origins allowed to call the API from a browser.
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
-    # Watch Mode: "system" = the OS's built-in voices via pyttsx3 (free, offline);
-    # "silent" = no speech (tests, or machines without a speech engine).
-    tts_engine: str = "system"
+    # Narration: "auto" = the natural voice if installed, otherwise the system voices;
+    # "natural" = Kokoro (install with: python -m app.voice.download); "system" = the OS's built-in
+    # voices via pyttsx3; "silent" = no speech (tests).
+    tts_engine: str = "auto"
+    # Folder holding the natural voices.
+    models_dir: Path | None = None
     # Longest page range one video may cover (keeps generation time reasonable).
     max_video_pages: int = 50
     # SQLAlchemy URL. Default: SQLite file in data_dir. For PostgreSQL use e.g.
@@ -30,6 +33,10 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     # Serve interactive API docs at /api/docs (handy in development; optional in production).
     enable_docs: bool = True
+
+    @property
+    def resolved_models_dir(self) -> Path:
+        return self.models_dir or BACKEND_ROOT / "models"
 
     @property
     def resolved_database_url(self) -> str:

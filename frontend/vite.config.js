@@ -1,3 +1,4 @@
+import http from "node:http";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -7,6 +8,9 @@ const apiProxy = {
   "/api": {
     target: process.env.VITE_API_PROXY || "http://127.0.0.1:8000",
     changeOrigin: true,
+    // Uvicorn closes idle connections after 5 s. Reusing one at that moment leaves the
+    // request hanging, so open a new connection for each.
+    agent: new http.Agent({ keepAlive: false }),
   },
 };
 

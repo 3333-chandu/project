@@ -31,6 +31,8 @@ services:
       READLESS_DATABASE_URL: postgresql+psycopg://readless:${POSTGRES_PASSWORD}@db:5432/readless
       READLESS_MAX_UPLOAD_MB: ${READLESS_MAX_UPLOAD_MB:-25}
       READLESS_MAX_VIDEO_PAGES: ${READLESS_MAX_VIDEO_PAGES:-50}
+      # auto = natural voices, falling back to eSpeak; system = eSpeak only
+      READLESS_TTS_ENGINE: ${READLESS_TTS_ENGINE:-auto}
       READLESS_LOG_LEVEL: ${READLESS_LOG_LEVEL:-INFO}
       READLESS_ENABLE_DOCS: ${READLESS_ENABLE_DOCS:-false}
       # Same origin through Nginx; only needed if the frontend is served elsewhere.

@@ -16,6 +16,14 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
+# Natural offline voices (about 215 MB). Copied first so code changes don't repeat the download.
+# Build with --build-arg NATURAL_VOICES=false to leave them out.
+ARG NATURAL_VOICES=true
+ENV READLESS_MODELS_DIR=/opt/readless-models
+COPY app/__init__.py app/config.py ./app/
+COPY app/voice ./app/voice
+RUN if [ "$NATURAL_VOICES" = "true" ]; then python -m app.voice.download; fi
+
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY app ./app

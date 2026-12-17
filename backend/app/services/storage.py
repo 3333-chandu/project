@@ -21,6 +21,7 @@ from sqlalchemy import select
 from app.db import SessionFactory
 from app.db.models import DEFAULT_READER, Document, ReadingProgress
 from app.schemas import DocumentContent, DocumentDetail, DocumentSummary
+from app.services.extraction import EXTRACTOR_VERSION, EXTRACTORS, ExtractionError
 
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
@@ -111,7 +112,18 @@ class DocumentStore:
         if not path.is_file():
             raise DocumentNotFound(doc_id)
         content = DocumentContent.model_validate_json(path.read_text(encoding="utf-8"))
+        if content.extractor_version < EXTRACTOR_VERSION:
+            content = self._refresh_content(doc_id, summary.file_type, path) or content
         return DocumentDetail(**summary.model_dump(), content=content)
+
+    def _refresh_content(self, doc_id: str, file_type: str, path: Path) -> DocumentContent | None:
+        """Extract again from the untouched original, so older uploads get new features."""
+        try:
+            content = EXTRACTORS[file_type]((self._dir(doc_id) / f"original.{file_type}").read_bytes(), None)
+            path.write_text(content.model_dump_json(), encoding="utf-8")
+            return content
+        except (KeyError, OSError, ExtractionError):
+            return None  # keep using the stored version
 
     def original_path(self, doc_id: str) -> Path:
         doc = self._get_row(doc_id)

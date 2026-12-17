@@ -12,6 +12,14 @@ export default function VideoForm({ content, voices, busy, disabled, onSubmit, i
   const [rate, setRate] = useState(initial?.rate ?? 1);
   const [includeFigures, setIncludeFigures] = useState(initial?.include_figures ?? true);
 
+  const [readCode, setReadCode] = useState(initial?.read_code ?? null); // null = not answered yet
+
+  const hasCode = useMemo(
+    () => content.pages.some((p) => p.number >= start && p.number <= end && p.blocks.some((b) => b.role === "code")),
+    [content.pages, start, end],
+  );
+  const unanswered = hasCode && readCode === null;
+
   const problem = useMemo(() => {
     if (!Number.isInteger(start) || !Number.isInteger(end)) return "Enter page numbers.";
     if (start < 1 || end > pageCount) return `Pages must be between 1 and ${pageCount}.`;
@@ -39,8 +47,9 @@ export default function VideoForm({ content, voices, busy, disabled, onSubmit, i
       className="video-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (problem || disabled) return;
-        onSubmit({ start_page: start, end_page: end, voice: voice || null, rate, include_figures: includeFigures });
+        if (problem || disabled || unanswered) return;
+        onSubmit({ start_page: start, end_page: end, voice: voice || null, rate, include_figures: includeFigures,
+          read_code: hasCode && readCode });
       }}
     >
       <div className="form-row">
@@ -75,15 +84,22 @@ export default function VideoForm({ content, voices, busy, disabled, onSubmit, i
         <input type="checkbox" checked={includeFigures} onChange={(e) => setIncludeFigures(e.target.checked)} />
         Include figures and diagrams from the PDF
       </label>
+      {hasCode && (
+        <fieldset className="code-choice">
+          <legend>These pages contain code. Should the narrator read it aloud?</legend>
+          <label><input type="radio" name="read-code" checked={readCode === true} onChange={() => setReadCode(true)} /> Read it, line by line</label>
+          <label><input type="radio" name="read-code" checked={readCode === false} onChange={() => setReadCode(false)} /> Just show it on screen</label>
+        </fieldset>
+      )}
       {problem ? (
         <p className="error" role="alert">{problem}</p>
       ) : (
         <p className="muted small">
-          {words.toLocaleString()} words · about {formatDuration(estimate)} of video. The text is read in full,
+          {words.toLocaleString()} words · about {formatDuration(estimate)} of video. {hasCode && readCode === false ? "Everything except the code is read" : "The text is read in full"},
           exactly as written.
         </p>
       )}
-      <button className="primary-btn" type="submit" disabled={Boolean(problem) || disabled || busy}>
+      <button className="primary-btn" type="submit" disabled={Boolean(problem) || disabled || busy || unanswered}>
         {busy ? "Starting…" : "Generate video"}
       </button>
       {disabled && <p className="muted small">A video for this document is already being generated.</p>}

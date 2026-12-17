@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { STATUS } from "../../lib/speech/controller.js";
 import { isNaturalVoice } from "../../lib/speech/voices.js";
 
@@ -36,6 +37,23 @@ function VoiceSelect({ voices, voice, lang, onChange }) {
   );
 }
 
+function CodeQuestion({ lines, onAnswer }) {
+  const [always, setAlways] = useState(false);
+  return (
+    <div className="code-question" role="alertdialog" aria-label="Read this code aloud?">
+      <span>
+        <strong>Code example</strong> · {lines === 1 ? "1 line" : `${lines} lines`}. Read it aloud?
+      </span>
+      <button className="primary-btn" onClick={() => onAnswer("read", always)}>Read it</button>
+      <button className="tool-btn" onClick={() => onAnswer("skip", always)}>Skip it</button>
+      <label className="small follow">
+        <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />
+        Do this every time
+      </label>
+    </div>
+  );
+}
+
 export default function ListenPlayer({
   state,
   total,
@@ -52,12 +70,16 @@ export default function ListenPlayer({
   onFollowChange,
   highlightWords,
   onHighlightWordsChange,
+  codeAloud,
+  onCodeAloudChange,
+  onAnswerCode,
 }) {
   const playing = state.status === STATUS.PLAYING;
   const statusText = {
     [STATUS.IDLE]: "Ready",
     [STATUS.PLAYING]: "Reading aloud",
     [STATUS.PAUSED]: "Paused",
+    [STATUS.ASKING]: "Waiting for your answer",
     [STATUS.ENDED]: "Finished",
   }[state.status];
 
@@ -95,6 +117,16 @@ export default function ListenPlayer({
               ))}
             </select>
           </label>
+          {codeAloud && (
+            <label className="small">
+              Code{" "}
+              <select aria-label="Code" value={codeAloud} onChange={(e) => onCodeAloudChange(e.target.value)}>
+                <option value="ask">Ask me</option>
+                <option value="read">Read it</option>
+                <option value="skip">Skip it</option>
+              </select>
+            </label>
+          )}
           <VoiceSelect voices={voices} voice={voice} lang={lang} onChange={onVoiceChange} />
           <label className="small follow">
             <input type="checkbox" checked={followAlong} onChange={(e) => onFollowChange(e.target.checked)} />
@@ -118,6 +150,7 @@ export default function ListenPlayer({
         aria-valuetext={current ? `Page ${current.page}, part ${state.index + 1} of ${total}` : undefined}
       />
 
+      {state.status === STATUS.ASKING && <CodeQuestion key={state.index} lines={current.lines} onAnswer={onAnswerCode} />}
       {state.error && <p className="error" role="alert">{state.error}</p>}
     </div>
   );

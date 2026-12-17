@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api import documents, health, progress, videos
+from app.api import documents, health, progress, speech, videos
 from app.config import get_settings
 
 log = logging.getLogger("readless")
@@ -53,6 +53,7 @@ def create_app() -> FastAPI:
     app.include_router(documents.router)
     app.include_router(videos.router)
     app.include_router(progress.router)
+    app.include_router(speech.router)
     return app
 
 

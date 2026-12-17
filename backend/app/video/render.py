@@ -30,6 +30,10 @@ TEXT = "#232b38"
 MUTED = "#6b7686"
 HIGHLIGHT = "#ffe58f"
 PANEL_BORDER = "#dfe3ea"
+NOTE_BAR = "#f08c00"
+CODE_BG = "#1e2430"
+CODE_TEXT = "#e6edf3"
+CODE_HIGHLIGHT = "#3d4f7a"
 
 BODY_SIZES = range(32, 17, -2)
 
@@ -41,6 +45,13 @@ _FONT_CANDIDATES = {
         "/usr/share/fonts/dejavu/DejaVuSans.ttf",
         "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/Library/Fonts/Arial.ttf",
+    ],
+    "mono": [
+        "C:/Windows/Fonts/consola.ttf",
+        "C:/Windows/Fonts/cour.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
     ],
     "bold": [
         "C:/Windows/Fonts/segoeuib.ttf",
@@ -55,7 +66,12 @@ _FONT_CANDIDATES = {
 
 @lru_cache(maxsize=64)
 def font(weight: str, size: int) -> ImageFont.FreeTypeFont:
-    override = os.environ.get("READLESS_VIDEO_FONT_BOLD" if weight == "bold" else "READLESS_VIDEO_FONT")
+    names = {
+        "bold": "READLESS_VIDEO_FONT_BOLD",
+        "mono": "READLESS_VIDEO_FONT_MONO",
+        "regular": "READLESS_VIDEO_FONT",
+    }
+    override = os.environ.get(names[weight])
     for path in ([override] if override else []) + _FONT_CANDIDATES[weight]:
         if path and Path(path).is_file():
             return ImageFont.truetype(path, size)
@@ -78,6 +94,7 @@ class Line:
     runs: list[Run]
     bold: bool
     gap_before: float
+    note: bool = False
 
 
 def _tokens(paragraph: Paragraph) -> list[tuple[str, int]]:
@@ -98,13 +115,13 @@ def layout(paragraphs: list[Paragraph], max_width: float, size: int) -> tuple[li
             w_full = f.getlength(word)
             w_word = f.getlength(word.rstrip())
             if runs and x + w_word > max_width:
-                lines.append(Line(runs, para.role == "subheading", gap))
+                lines.append(Line(runs, para.role == "subheading", gap, para.role == "note"))
                 height += gap + line_h
                 gap, runs, x = 0.0, [], 0.0
             runs.append(Run(word, sid, x, w_word))
             x += w_full
         if runs:
-            lines.append(Line(runs, para.role == "subheading", gap))
+            lines.append(Line(runs, para.role == "subheading", gap, para.role == "note"))
             height += gap + line_h
     return lines, height
 
@@ -148,6 +165,8 @@ def _draw_runs(
     for line in lines:
         y += line.gap_before
         f = font("bold" if line.bold else "regular", size)
+        if line.note:  # a coloured bar marks notes, tips and warnings
+            draw.rectangle((x0 - 22, y, x0 - 16, y + line_h), fill=NOTE_BAR)
         # Highlight contiguous runs of the active sentence on this line.
         hl = [r for r in line.runs if r.sentence_id == active]
         if hl:
@@ -157,6 +176,24 @@ def _draw_runs(
         for r in line.runs:
             draw.text((x0 + r.x, y + size * 0.12), r.text.rstrip(), font=f, fill=TEXT)
         y += line_h
+
+
+def _draw_code(draw: ImageDraw.ImageDraw, slide: Slide, active: int | None) -> None:
+    """Code on a dark panel, one line per source line; the font shrinks so nothing is cut off."""
+    box = (MARGIN_X, BODY_TOP - 10, WIDTH - MARGIN_X, BODY_BOTTOM + 10)
+    draw.rounded_rectangle(box, radius=12, fill=CODE_BG)
+    lines = [s.text.replace("\t", "    ") for s in slide.code]
+    width, height = box[2] - box[0] - 48, box[3] - box[1] - 36
+    for size in range(26, 7, -1):
+        f = font("mono", size)
+        if size * 1.45 * len(lines) <= height and max(f.getlength(line) for line in lines) <= width:
+            break
+    y = box[1] + 18
+    for sentence, line in zip(slide.code, lines, strict=True):
+        if sentence.id >= 0 and sentence.id == active:
+            draw.rounded_rectangle((box[0] + 12, y, box[2] - 12, y + size * 1.45), radius=6, fill=CODE_HIGHLIGHT)
+        draw.text((box[0] + 24, y + size * 0.15), line, font=f, fill=CODE_TEXT)
+        y += size * 1.45
 
 
 def _paste_figure(img: Image.Image, path: Path, box: tuple[int, int, int, int], caption: str) -> None:
@@ -212,7 +249,7 @@ def render_title_slide(plan: SlidePlan, page_range: tuple[int, int], number: int
     )
     draw.text(
         (WIDTH / 2, HEIGHT - 90),
-        "Original text, read in full · ReadLess AI",
+        "Original text · ReadLess AI",
         font=font("regular", 18),
         fill=MUTED,
         anchor="mm",
@@ -240,7 +277,9 @@ def render_slide(plan: SlidePlan, slide: Slide, number: int, total: int, active:
             y += 54
         draw.rectangle((MARGIN_X, y + 12, MARGIN_X + 64, y + 16), fill=ACCENT)
 
-    if slide.kind == "figure" and slide.figure:
+    if slide.kind == "code":
+        _draw_code(draw, slide, active)
+    elif slide.kind == "figure" and slide.figure:
         _paste_figure(
             img,
             slide.figure.path,

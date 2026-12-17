@@ -27,3 +27,6 @@ backend/htmlcov/
 .claude/
 .ruff_cache/
 backend/coverage.xml
+
+# Downloaded voice files
+backend/models/

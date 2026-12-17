@@ -23,13 +23,16 @@ function errorMessage(body, status) {
   return `Request failed (${status})`;
 }
 
-async function request(path, options = {}) {
-  let res;
+async function send(path, options) {
   try {
-    res = await fetch(`${API_BASE}${path}`, options);
+    return await fetch(`${API_BASE}${path}`, options);
   } catch {
     throw new ApiError("Cannot reach the server. Is the backend running?", 0);
   }
+}
+
+async function request(path, options = {}) {
+  const res = await send(path, options);
   if (res.status === 204) return null;
   const body = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(errorMessage(body, res.status), res.status);
@@ -47,6 +50,20 @@ export const getDocument = (id) => request(`/api/documents/${encodeURIComponent(
 export const deleteDocument = (id) =>
   request(`/api/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
 export const originalFileUrl = (id) => `${API_BASE}/api/documents/${encodeURIComponent(id)}/file`;
+
+// --- Listen Mode (natural voices) ---
+export const listListenVoices = () => request("/api/tts/listen-voices");
+/** Speak one short passage with a natural voice. Returns an audio Blob. */
+export async function fetchSpeech(text, voice, signal) {
+  const res = await send("/api/tts/speech", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voice }),
+    signal,
+  });
+  if (!res.ok) throw new ApiError(errorMessage(await res.json().catch(() => null), res.status), res.status);
+  return res.blob();
+}
 
 // --- Watch Mode (videos) ---
 const videosPath = (docId) => `/api/documents/${encodeURIComponent(docId)}/videos`;
